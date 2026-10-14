@@ -41,7 +41,8 @@ public:
 
     // enum for FOLLOW_OPTIONS parameter
     enum class Option {
-        MOUNT_FOLLOW_ON_ENTER = 1
+        MOUNT_FOLLOW_ON_ENTER = 1,
+        INTERCEPT = 2,
     };
 
     // enum for YAW_BEHAVE parameter
@@ -127,6 +128,22 @@ public:
     // initialise offsets to provided distance vector to other vehicle (in meters in NED frame) if required
     void init_offsets_if_required();
 
+    // Raw target fix from the last MAVLink message. Not the FOLL_ACCEL shaper.
+    bool get_raw_dist_and_vel_NED_m(Vector3f &dist_ned, Vector3f &vel_ned);
+
+    // Air target (sysid >= 100) recorded before the FOLL_SYSID filter.
+    struct ForeignFix {
+        uint8_t sysid;
+        int32_t lat;
+        int32_t lng;
+        int16_t rel_alt_m;
+        int16_t vn_cms;
+        int16_t ve_cms;
+        int16_t vd_cms;
+    };
+    static constexpr uint8_t FOREIGN_MAX = 4;
+    bool get_foreign_fix(uint8_t index, ForeignFix &out);
+
     //==========================================================================
     // MAVLink Message Handling
     //==========================================================================
@@ -185,6 +202,13 @@ private:
     // handle various mavlink messages supplying position:
     bool handle_global_position_int_message(const mavlink_message_t &msg);
     bool handle_follow_target_message(const mavlink_message_t &msg);
+    void remember_foreign(const mavlink_message_t &msg);
+
+    struct ForeignSlot {
+        ForeignFix fix;
+        uint32_t last_ms;
+    };
+    ForeignSlot _foreign[FOREIGN_MAX] {};
 
     // write out an onboard-log message to help diagnose follow problems:
     void Log_Write_FOLL();

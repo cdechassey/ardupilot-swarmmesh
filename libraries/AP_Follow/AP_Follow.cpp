@@ -158,7 +158,7 @@ const AP_Param::GroupInfo AP_Follow::var_info[] = {
     // @Param: _OPTIONS
     // @DisplayName: Follow options
     // @Description: Follow options bitmask
-    // @Values: 0:None,1: Mount Follows lead vehicle on mode enter
+    // @Values: 0:None,1:Mount follows lead on mode enter,2:Intercept target at WP speed (no stop)
     // @User: Standard
     AP_GROUPINFO("_OPTIONS", 11, AP_Follow, _options, 0),
 
@@ -495,9 +495,63 @@ bool AP_Follow::get_target_heading_rate_degs(float &heading_rate_degs)
 // MAVLink Message Handling
 //==============================================================================
 
+void AP_Follow::remember_foreign(const mavlink_message_t &msg)
+{
+    if (msg.msgid != MAVLINK_MSG_ID_GLOBAL_POSITION_INT || msg.sysid < 100) {
+        return;
+    }
+    mavlink_global_position_int_t packet;
+    mavlink_msg_global_position_int_decode(&msg, &packet);
+    if (packet.lat == 0 && packet.lon == 0) {
+        return;
+    }
+    WITH_SEMAPHORE(_follow_sem);
+    uint8_t slot = FOREIGN_MAX;
+    uint8_t oldest = 0;
+    uint32_t oldest_ms = UINT32_MAX;
+    for (uint8_t i = 0; i < FOREIGN_MAX; i++) {
+        if (_foreign[i].fix.sysid == msg.sysid || _foreign[i].fix.sysid == 0) {
+            slot = i;
+            break;
+        }
+        if (_foreign[i].last_ms < oldest_ms) {
+            oldest_ms = _foreign[i].last_ms;
+            oldest = i;
+        }
+    }
+    if (slot >= FOREIGN_MAX) {
+        slot = oldest;
+    }
+    ForeignFix &fix = _foreign[slot].fix;
+    fix.sysid = msg.sysid;
+    fix.lat = packet.lat;
+    fix.lng = packet.lon;
+    fix.rel_alt_m = (int16_t)constrain_int32(packet.relative_alt / 1000, -32000, 32000);
+    fix.vn_cms = packet.vx;
+    fix.ve_cms = packet.vy;
+    fix.vd_cms = packet.vz;
+    _foreign[slot].last_ms = AP_HAL::millis();
+}
+
+bool AP_Follow::get_foreign_fix(uint8_t index, ForeignFix &out)
+{
+    if (index >= FOREIGN_MAX) {
+        return false;
+    }
+    WITH_SEMAPHORE(_follow_sem);
+    const ForeignSlot &slot = _foreign[index];
+    if (slot.fix.sysid == 0 || (AP_HAL::millis() - slot.last_ms) > 3000) {
+        return false;
+    }
+    out = slot.fix;
+    return true;
+}
+
 // Handles incoming MAVLink messages to update the target's position, velocity, and heading.
 void AP_Follow::handle_msg(const mavlink_message_t &msg)
 {
+    remember_foreign(msg);
+
     // Invalidate the estimate if no position update has been received within the timeout period.
     // If using automatic sysid tracking, clear the sysid and reset tracking state.
     if ((_last_location_update_ms == 0) ||
@@ -532,8 +586,8 @@ void AP_Follow::handle_msg(const mavlink_message_t &msg)
     }
 
     if (updated) {
-        // Check if estimate needs reset based on position and velocity errors
-        if (estimate_error_too_large()) {
+        // Intercept uses the raw fix. A fast target must not invalidate it.
+        if (!option_is_enabled(Option::INTERCEPT) && estimate_error_too_large()) {
             _estimate_valid = false;
         }
 
@@ -952,6 +1006,24 @@ void AP_Follow::Log_Write_FOLL()
 //==============================================================================
 // Accessors and Helpers
 //==============================================================================
+
+bool AP_Follow::get_raw_dist_and_vel_NED_m(Vector3f &dist_ned, Vector3f &vel_ned)
+{
+    WITH_SEMAPHORE(_follow_sem);
+
+    if (!have_target()) {
+        return false;
+    }
+
+    Vector3p current_position_ned_m;
+    if (!AP::ahrs().get_relative_position_NED_origin(current_position_ned_m)) {
+        return false;
+    }
+
+    dist_ned = (_target_pos_ned_m - current_position_ned_m).tofloat();
+    vel_ned = _target_vel_ned_ms;
+    return true;
+}
 
 // Returns true if following is enabled and a recent target update has been received.
 bool AP_Follow::have_target(void) const
