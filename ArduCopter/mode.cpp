@@ -1,4 +1,5 @@
 #include "Copter.h"
+#include "swarm_task.h"
 
 /*
  * High level calls to set and update flight modes logic for individual
@@ -505,6 +506,18 @@ void Copter::update_flight_mode()
     pos_control->set_reset_handling_method(flightmode->move_vehicle_on_ekf_reset() ? AC_PosControl::EKFResetMethod::MoveVehicle : AC_PosControl::EKFResetMethod::MoveTarget);
 
     flightmode->run();
+
+#if MODE_FOLLOW_ENABLED && AP_FOLLOW_ENABLED
+    // FOLLOW+intercept already published its role. Anyone else still floods the
+    // basket as OUT, so the gateway need not be the drone that flies the target.
+    const bool pursuing = flightmode->mode_number() == Mode::Number::FOLLOW
+        && motors->armed()
+        && !ap.land_complete
+        && g2.follow.option_is_enabled(AP_Follow::Option::INTERCEPT);
+    if (!pursuing) {
+        swarm_task_set_inactive();
+    }
+#endif
 }
 
 // exit_mode - high level call to organise cleanup as a flight mode is exited

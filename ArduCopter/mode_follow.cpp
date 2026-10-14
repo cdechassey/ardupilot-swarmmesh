@@ -1,4 +1,5 @@
 #include "Copter.h"
+#include "swarm_task.h"
 
 #if MODE_FOLLOW_ENABLED
 
@@ -67,9 +68,74 @@ void ModeFollow::run()
         return;
     }
 
-    // Initialize follow offset if not yet set.
-    // Prevents vehicle from starting directly on top of the lead vehicle.
-    g2.follow.init_offsets_if_required();
+    // Intercept: zero offset, velocity along the collision course, no stop.
+    if (!g2.follow.option_is_enabled(AP_Follow::Option::INTERCEPT)) {
+        g2.follow.init_offsets_if_required();
+    } else {
+        motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
+
+        const float speed_ne = MAX(wp_nav->get_default_speed_NE_ms(), 1.0f);
+        const float accel_ne = wp_nav->get_wp_acceleration_mss();
+        pos_control->NE_set_max_speed_accel_m(speed_ne, accel_ne);
+        pos_control->NE_set_correction_speed_accel_m(speed_ne, accel_ne);
+        pos_control->D_set_max_speed_accel_m(
+            wp_nav->get_default_speed_down_ms(),
+            wp_nav->get_default_speed_up_ms(),
+            wp_nav->get_accel_D_mss());
+        pos_control->D_set_correction_speed_accel_m(
+            wp_nav->get_default_speed_down_ms(),
+            wp_nav->get_default_speed_up_ms(),
+            wp_nav->get_accel_D_mss());
+
+        float yaw_rad = attitude_control->get_att_target_euler_rad().z;
+        Vector3f dist_ned;
+        Vector3f vel_tgt;
+        Vector3p curr_ned;
+        Vector2f vel_zero;
+        Vector2f accel_zero;
+        float vel_d = 0.0f;
+        // Velocity-only pursuit has no cross-track correction. At WP_SPD the
+        // turn radius is v²/a (~240 m at 60 m/s) so the vehicle arcs past.
+        // Position target sits past the intercept by more than the stopping
+        // distance: full speed through the target, brake only after it.
+        // FOLL_SYSID 255 : get_raw ignore tout le monde. La cible est dans
+        // le panier SwarmMesh (fixes étrangers sur la passerelle).
+        bool have_aim = swarm_task_pursuit_ned(dist_ned, vel_tgt);
+        if (!have_aim) {
+            have_aim = g2.follow.get_raw_dist_and_vel_NED_m(dist_ned, vel_tgt);
+        }
+        if (have_aim && AP::ahrs().get_relative_position_NED_origin(curr_ned)) {
+            Vector3f aim = dist_ned;
+            const float horiz = dist_ned.xy().length();
+            if (horiz > 1.0f) {
+                aim += vel_tgt * (horiz / speed_ne);
+            }
+            // Past the target in the horizontal only. Scaling Z sends the
+            // altitude setpoint through the ground and the copters dive to 0.
+            const float accel = MAX(accel_ne, 1.0f);
+            const float beyond_m = (speed_ne * speed_ne) / (2.0f * accel) + 200.0f;
+            const float aim_xy = aim.xy().length();
+            Vector3f fly = aim;
+            if (aim_xy > 1.0f) {
+                fly.xy() *= (aim_xy + beyond_m) / aim_xy;
+            }
+            const Vector3p pos_tgt = curr_ned + fly.topostype();
+            Vector2p pos_ne = pos_tgt.xy();
+            float pos_d = pos_tgt.z;
+            pos_control->input_pos_vel_accel_NE_m(pos_ne, vel_zero, accel_zero, false);
+            pos_control->input_pos_vel_accel_D_m(pos_d, vel_d, 0.0f, false);
+            if (fly.xy().length_squared() > 1.0f) {
+                yaw_rad = fly.xy().angle();
+            }
+        } else {
+            pos_control->input_vel_accel_NE_m(vel_zero, accel_zero, false);
+            pos_control->input_vel_accel_D_m(vel_d, 0.0f, false);
+        }
+        pos_control->NE_update_controller();
+        pos_control->D_update_controller();
+        attitude_control->input_thrust_vector_heading_rad(pos_control->get_thrust_vector(), yaw_rad, 0.0f);
+        return;
+    }
 
     // set motors to full range
     motors->set_desired_spool_state(AP_Motors::DesiredSpoolState::THROTTLE_UNLIMITED);
