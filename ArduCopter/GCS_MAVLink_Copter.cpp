@@ -1,6 +1,10 @@
 #include "Copter.h"
 
 #include "GCS_MAVLink_Copter.h"
+#include <AP_SwarmMesh/AP_SwarmMesh_config.h>
+#if AP_SWARMMESH_ENABLED
+#include <AP_SwarmMesh/AP_SwarmMesh.h>
+#endif
 #include <AP_RPM/AP_RPM_config.h>
 #include <AP_EFI/AP_EFI_config.h>
 
@@ -1197,6 +1201,13 @@ void GCS_MAVLINK_Copter::handle_message(const mavlink_message_t &msg)
         copter.g2.toy_mode.handle_message(msg);
         break;
 #endif
+    case MAVLINK_MSG_ID_TUNNEL:
+#if AP_SWARMMESH_ENABLED
+        if (AP::swarmmesh() != nullptr) {
+            AP::swarmmesh()->handle_tunnel(msg);
+        }
+#endif
+        break;
     default:
         GCS_MAVLINK::handle_message(msg);
         break;

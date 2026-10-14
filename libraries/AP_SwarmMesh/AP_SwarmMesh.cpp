@@ -14,6 +14,7 @@
  */
 
 #include "AP_SwarmMesh.h"
+#include <AP_HAL/AP_HAL.h>
 
 #if AP_SWARMMESH_ENABLED
 
@@ -400,6 +401,19 @@ bool AP_SwarmMesh::handle_tunnel(const mavlink_message_t &msg)
         return false;
     }
 
+    // Designation is a fact from the GCS, not this vehicle's role claim.
+    if (basket.task_id == SWARMMESH_TASK_DESIGNATE_GROUND) {
+        if (basket.target_pos[0] == 0 && basket.target_pos[1] == 0) {
+            _ground_set = false;
+            return true;
+        }
+        _ground_lat_e7 = basket.target_pos[0];
+        _ground_lng_e7 = basket.target_pos[1];
+        _ground_rx_ms = AP_HAL::millis();
+        _ground_set = true;
+        return true;
+    }
+
     SwarmCoordState state {};
     state.role           = basket.role;
     state.task_id        = basket.task_id;
@@ -416,6 +430,16 @@ bool AP_SwarmMesh::handle_tunnel(const mavlink_message_t &msg)
     memcpy(state.user, basket.user, state.user_len);
 
     return set_coord_state(state);
+}
+
+bool AP_SwarmMesh::ground_designation(int32_t &lat_e7, int32_t &lng_e7, uint32_t max_age_ms) const
+{
+    if (!_ground_set || (AP_HAL::millis() - _ground_rx_ms) > max_age_ms) {
+        return false;
+    }
+    lat_e7 = _ground_lat_e7;
+    lng_e7 = _ground_lng_e7;
+    return true;
 }
 #endif  // AP_SWARMMESH_COORD_ENABLED
 

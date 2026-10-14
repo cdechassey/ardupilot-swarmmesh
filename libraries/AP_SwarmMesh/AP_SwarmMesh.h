@@ -173,6 +173,12 @@ public:
 
     // handle a TUNNEL received on an ordinary telemetry link, so a companion computer can publish coordination state the same way a script does. Returns true if it was ours.
     bool handle_tunnel(const mavlink_message_t &msg);
+
+    // Ground point from a GCS TUNNEL (task_id DESIGNATE_GROUND). False if absent or older than max_age_ms.
+    bool ground_designation(int32_t &lat_e7, int32_t &lng_e7, uint32_t max_age_ms) const;
+
+    // True once a ground TUNNEL has been received on this node (the gateway).
+    bool ground_from_gcs() const { return _ground_rx_ms != 0; }
 #endif
 
     static const struct AP_Param::GroupInfo var_info[];
@@ -239,6 +245,10 @@ private:
     // coordination state we publish, as last set by a script or companion computer. nothing is broadcast until it has been set at least once.
     SwarmCoordState _coord_state;
     bool _coord_state_set;
+    bool _ground_set;
+    int32_t _ground_lat_e7;
+    int32_t _ground_lng_e7;
+    uint32_t _ground_rx_ms;
 #endif
 
     // individual peer data

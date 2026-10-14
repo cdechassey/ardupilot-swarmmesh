@@ -35,6 +35,9 @@
 
 #define SWARMMESH_COORD_VERSION       1
 
+// GCS TUNNEL task_id. Stores a ground point. Does not publish coord state.
+#define SWARMMESH_TASK_DESIGNATE_GROUND 2
+
 #pragma pack(push, 1)
 typedef struct {
     uint8_t  version;               // SWARMMESH_COORD_VERSION
