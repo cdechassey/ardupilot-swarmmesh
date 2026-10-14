@@ -5267,8 +5267,13 @@ MAV_RESULT GCS_MAVLINK::handle_command_mount(const mavlink_command_int_t &packet
 MAV_RESULT GCS_MAVLINK::handle_command_component_arm_disarm(const mavlink_command_int_t &packet)
 {
     if (is_equal(packet.param1,1.0f)) {
-        if (AP::arming().is_armed()) {
+        // Only short-circuit if soft-armed AND motors match (avoid desync no-op ACK)
+        if (AP::arming().is_armed() && hal.util->get_soft_armed()) {
             return MAV_RESULT_ACCEPTED;
+        }
+        if (AP::arming().is_armed() && !hal.util->get_soft_armed()) {
+            // Desync: clear AP_Arming then fall through to re-arm
+            (void)AP::arming().disarm(AP_Arming::Method::MAVLINK, false);
         }
         // run pre_arm_checks and arm_checks and display failures
         const bool do_arming_checks = !is_equal(packet.param2,magic_force_arm_value) && !is_equal(packet.param2,magic_force_arm_disarm_value);

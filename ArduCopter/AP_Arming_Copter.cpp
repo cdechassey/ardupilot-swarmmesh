@@ -789,8 +789,12 @@ bool AP_Arming_Copter::arm(const AP_Arming::Method method, const bool do_arming_
 // arming.disarm - disarm motors
 bool AP_Arming_Copter::disarm(const AP_Arming::Method method, bool do_disarm_checks)
 {
-    // return immediately if we are already disarmed
+    // Motors already off — still clear AP_Arming::armed if desynced
+    // (e.g. CPU failsafe called motors->armed(false) directly).
     if (!copter.motors->armed()) {
+        if (armed) {
+            (void)AP_Arming::disarm(method, false);
+        }
         return true;
     }
 
